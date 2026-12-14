@@ -8,7 +8,7 @@
 ---
 
 ## 1. Additional Service Requests (End-to-End)
-- [ ] Finalize the `ServiceRequest` schema in `app/types/meeting.types.ts` (add `id`, `mentorId`, `menteeId`, and `careerAdviceDetails` fields)
+- [x] Finalize the `ServiceRequest` schema in `app/types/meeting.types.ts` (add `id`, `mentorId`, `menteeId`, and `careerAdviceDetails` fields)
 - [ ] Connect `app/routes/mentee/request-service.$mentorId.tsx` to Firestore: fetch the real mentor by `mentorId` (replacing `MOCK_MENTOR`) and save submitted requests to a `serviceRequests` collection
 - [ ] Surface pending and completed service requests on `app/routes/mentee/dashboard.tsx` and remove unused `MOCK_MEETINGS` / `MOCK_MENTOR_INFO` constants
 - [ ] *(Stretch)* Add resume file upload via Firebase Storage in `app/routes/mentee/request-service.$mentorId.tsx` as an alternative to external URLs

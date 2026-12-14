@@ -37,8 +37,12 @@ export type MeetingStatus =
   | 'no-show';     // Scheduled but didn't happen
 
 export interface ServiceRequest {
+  id: string;
+  mentorId: string;
+  menteeId: string;
   type: ServiceType;
   status: ServiceRequestStatus;
+  careerAdviceDetails?: string;
 
   // For referral requests
   referralDetails?: {
