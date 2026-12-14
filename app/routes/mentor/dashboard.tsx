@@ -6,7 +6,13 @@ import { Card, CardHeader, CardTitle, CardContent } from "~/components/ui/Card";
 import { Avatar } from "~/components/ui/Avatar";
 import { Badge } from "~/components/ui/Badge";
 import { getAuth, onAuthStateChanged, signOut } from "firebase/auth";
-import { collection, doc, getDoc, getDocs, query } from "firebase/firestore";
+import {
+  collection,
+  doc,
+  getDoc,
+  getDocs,
+  updateDoc,
+} from "firebase/firestore";
 import { db } from "~/firebase";
 import { type Meeting, MeetingStatusLabels } from "~/types/meeting.types";
 import { type Mentee } from "~/types/mentee.types";
@@ -15,9 +21,42 @@ import { toast } from "sonner";
 
 const auth = getAuth();
 
+interface GoogleCalendarSummary {
+  id: string;
+  summary?: string;
+  timeZone?: string;
+  primary?: boolean;
+}
+
+function toDate(value: unknown): Date {
+  if (value instanceof Date) return value;
+  if (
+    value &&
+    typeof value === "object" &&
+    "toDate" in value &&
+    typeof (value as { toDate: () => Date }).toDate === "function"
+  ) {
+    return (value as { toDate: () => Date }).toDate();
+  }
+  return new Date(value as string | number);
+}
+
+function getMeetingStartDateTime(meeting: Meeting): Date {
+  const date = new Date(toDate(meeting.scheduledDate));
+  const match = meeting.scheduledTime?.match(/^(\d{1,2}):(\d{2})$/);
+  if (match) {
+    date.setHours(Number(match[1]), Number(match[2]), 0, 0);
+  }
+  return date;
+}
+
 export default function MentorDashboard() {
-  const [isLoading, setIsLoading] = useState(false);
-  const [mentorCalendar, setMentorCalendar] = useState<string | null>(null);
+  const [loadingAction, setLoadingAction] = useState<{
+    meetingId: string;
+    action: "approve" | "decline";
+  } | null>(null);
+  const [mentorCalendar, setMentorCalendar] =
+    useState<GoogleCalendarSummary | null>(null);
   const [meetings, setMeetings] = useState<Meeting[]>([]);
   const [menteeData, setMenteeData] = useState<Record<string, Mentee>>({});
   const navigate = useNavigate();
@@ -27,26 +66,40 @@ export default function MentorDashboard() {
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
       if (user) {
         const uid = user.uid;
-        const response = await fetch("/api/get-calendars?uid=" + uid);
-        const calendarData = await response.json();
-        if (calendarData.calendars.items) {
-          setMentorCalendar(calendarData.calendars.items[0]);
+        try {
+          const response = await fetch("/api/get-calendars?uid=" + uid);
+          const calendarData = await response.json();
+          const calendarItems: GoogleCalendarSummary[] =
+            calendarData?.calendars?.items ?? [];
+          if (calendarItems.length > 0) {
+            const primaryCalendar =
+              calendarItems.find((cal) => cal.primary) ?? calendarItems[0];
+            setMentorCalendar(primaryCalendar);
+          }
+        } catch (error) {
+          console.error("Error loading mentor calendars:", error);
         }
         // Load data only after confirming user is authenticated
         try {
           const querySnap = await getDocs(collection(db, "meetings"));
           const meetings = querySnap.empty
             ? []
-            : (querySnap.docs.map((doc) => ({
-                id: doc.id,
-                ...doc.data(),
-              })) as Meeting[]);
+            : querySnap.docs.map((docSnap) => {
+                const data = docSnap.data();
+                return {
+                  id: docSnap.id,
+                  ...data,
+                  scheduledDate: toDate(data.scheduledDate),
+                  createdAt: toDate(data.createdAt),
+                  updatedAt: toDate(data.updatedAt),
+                } as Meeting;
+              });
           const userMeetings = meetings.filter((m) => m.mentorId === uid);
           setMeetings(userMeetings);
 
           // Now obtain mentee details
           const menteeIds = Array.from(
-            new Set(meetings.map((m) => m.menteeId))
+            new Set(userMeetings.map((m) => m.menteeId))
           );
           const menteeData: Record<string, Mentee> = {};
           for (const menteeId of menteeIds) {
@@ -85,30 +138,34 @@ export default function MentorDashboard() {
   }
 
   const firstName = user.displayName?.split(" ")[0] || "Mentor";
+  const now = new Date();
 
   const pendingMeetings = meetings.filter((m) => m.status === "pending");
 
   const upcomingMeetings = meetings
     .filter(
-      (m) => m.status === "confirmed" && new Date(m.scheduledDate) >= new Date()
+      (m) => m.status === "confirmed" && getMeetingStartDateTime(m) >= now
     )
     .sort(
       (a, b) =>
-        new Date(a.scheduledDate).getTime() -
-        new Date(b.scheduledDate).getTime()
+        getMeetingStartDateTime(a).getTime() -
+        getMeetingStartDateTime(b).getTime()
     );
 
   const pastMeetings = meetings
     .filter(
-      (m) => m.status === "completed" || new Date(m.scheduledDate) < new Date()
+      (m) =>
+        m.status === "completed" ||
+        (m.status === "confirmed" && getMeetingStartDateTime(m) < now)
     )
     .sort(
       (a, b) =>
-        new Date(b.scheduledDate).getTime() -
-        new Date(a.scheduledDate).getTime()
+        getMeetingStartDateTime(b).getTime() -
+        getMeetingStartDateTime(a).getTime()
     );
 
   const handleApproveMeeting = async (meetingId: string) => {
+    if (loadingAction?.meetingId === meetingId) return;
     const meeting = meetings.find((m) => m.id === meetingId);
     if (!meeting) return;
     if (!mentorCalendar) {
@@ -116,6 +173,8 @@ export default function MentorDashboard() {
       toast.error("Calendar not available");
       return;
     }
+
+    setLoadingAction({ meetingId, action: "approve" });
     try {
       const response = await fetch(
         "/api/create-meeting?uid=" + meeting.mentorId,
@@ -131,27 +190,61 @@ export default function MentorDashboard() {
         }
       );
 
-      if (!response.ok) {
-        console.error("Failed to create calendar event");
-        toast.error("Failed to create meeting");
+      const data = await response.json();
+
+      if (!response.ok || data.error) {
+        console.error("Failed to create calendar event:", data.error);
+        toast.error(data.error || "Failed to create meeting");
         return;
       }
 
-      const data = await response.json();
+      const updatedAt = new Date();
+      const updates: Partial<Meeting> = {
+        status: "confirmed",
+        updatedAt,
+        ...(data.meetingLink ? { meetingLink: data.meetingLink } : {}),
+      };
+
+      await updateDoc(doc(db, "meetings", meetingId), updates);
+
+      setMeetings((prev) =>
+        prev.map((m) => (m.id === meetingId ? { ...m, ...updates } : m))
+      );
+
       toast.success("Meeting created successfully! 🎉");
     } catch (error) {
       console.error("Error creating calendar event:", error);
       toast.error("An error occurred while creating the meeting");
+    } finally {
+      setLoadingAction(null);
     }
   };
 
   const handleDeclineMeeting = async (meetingId: string) => {
-    // TODO: Update meeting status in Firebase
-    setMeetings(
-      meetings.map((m) =>
-        m.id === meetingId ? { ...m, status: "cancelled" } : m
-      )
-    );
+    if (loadingAction?.meetingId === meetingId) return;
+
+    setLoadingAction({ meetingId, action: "decline" });
+    try {
+      const nowDate = new Date();
+      const updates: Partial<Meeting> = {
+        status: "cancelled",
+        cancelledAt: nowDate,
+        updatedAt: nowDate,
+      };
+
+      await updateDoc(doc(db, "meetings", meetingId), updates);
+
+      setMeetings((prev) =>
+        prev.map((m) => (m.id === meetingId ? { ...m, ...updates } : m))
+      );
+
+      toast.success("Meeting request declined");
+    } catch (error) {
+      console.error("Error declining meeting:", error);
+      toast.error("Failed to decline meeting request");
+    } finally {
+      setLoadingAction(null);
+    }
   };
 
   return (
@@ -246,7 +339,7 @@ export default function MentorDashboard() {
                     Upcoming Sessions
                   </p>
                   <p className="text-3xl font-bold text-emerald-600">
-                    {meetings.filter((m) => m.status === "confirmed").length}
+                    {upcomingMeetings.length}
                   </p>
                 </div>
                 <div className="w-12 h-12 bg-emerald-100 dark:bg-emerald-900 rounded-lg flex items-center justify-center">
@@ -318,6 +411,14 @@ export default function MentorDashboard() {
                   menteeData={menteeData}
                   onApprove={handleApproveMeeting}
                   onDecline={handleDeclineMeeting}
+                  isApproving={
+                    loadingAction?.meetingId === meeting.id &&
+                    loadingAction.action === "approve"
+                  }
+                  isDeclining={
+                    loadingAction?.meetingId === meeting.id &&
+                    loadingAction.action === "decline"
+                  }
                 />
               ))}
             </div>
@@ -398,6 +499,8 @@ interface MentorMeetingCardProps {
   menteeData: Record<string, Mentee>;
   onApprove?: (meetingId: string) => void;
   onDecline?: (meetingId: string) => void;
+  isApproving?: boolean;
+  isDeclining?: boolean;
 }
 
 function MentorMeetingCard({
@@ -405,6 +508,8 @@ function MentorMeetingCard({
   menteeData,
   onApprove,
   onDecline,
+  isApproving = false,
+  isDeclining = false,
 }: MentorMeetingCardProps) {
   const menteeInfo = menteeData[meeting.menteeId];
 
@@ -414,6 +519,7 @@ function MentorMeetingCard({
   }
 
   const isPending = meeting.status === "pending";
+  const isBusy = isApproving || isDeclining;
 
   const getStatusBadgeVariant = (status: string) => {
     switch (status) {
@@ -528,41 +634,52 @@ function MentorMeetingCard({
             <div className="flex gap-2">
               {isPending && onApprove && onDecline ? (
                 <>
-                  <Button size="sm" onClick={() => onApprove(meeting.id)}>
-                    <svg
-                      className="w-4 h-4 mr-2"
-                      fill="none"
-                      stroke="currentColor"
-                      viewBox="0 0 24 24"
-                    >
-                      <path
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        strokeWidth={2}
-                        d="M5 13l4 4L19 7"
-                      />
-                    </svg>
-                    Approve
+                  <Button
+                    size="sm"
+                    onClick={() => onApprove(meeting.id)}
+                    isLoading={isApproving}
+                    disabled={isBusy}
+                  >
+                    {!isApproving && (
+                      <svg
+                        className="w-4 h-4 mr-2"
+                        fill="none"
+                        stroke="currentColor"
+                        viewBox="0 0 24 24"
+                      >
+                        <path
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          strokeWidth={2}
+                          d="M5 13l4 4L19 7"
+                        />
+                      </svg>
+                    )}
+                    {isApproving ? "Approving..." : "Approve"}
                   </Button>
                   <Button
                     size="sm"
                     variant="danger"
                     onClick={() => onDecline(meeting.id)}
+                    isLoading={isDeclining}
+                    disabled={isBusy}
                   >
-                    <svg
-                      className="w-4 h-4 mr-2"
-                      fill="none"
-                      stroke="currentColor"
-                      viewBox="0 0 24 24"
-                    >
-                      <path
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        strokeWidth={2}
-                        d="M6 18L18 6M6 6l12 12"
-                      />
-                    </svg>
-                    Decline
+                    {!isDeclining && (
+                      <svg
+                        className="w-4 h-4 mr-2"
+                        fill="none"
+                        stroke="currentColor"
+                        viewBox="0 0 24 24"
+                      >
+                        <path
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          strokeWidth={2}
+                          d="M6 18L18 6M6 6l12 12"
+                        />
+                      </svg>
+                    )}
+                    {isDeclining ? "Declining..." : "Decline"}
                   </Button>
                 </>
               ) : meeting.status === "confirmed" && meeting.meetingLink ? (
