@@ -1,138 +1,209 @@
-import { useState } from 'react';
-import { useParams, useNavigate } from 'react-router';
-import { Button } from '~/components/ui/Button';
-import { Input } from '~/components/ui/Input';
-import { Textarea } from '~/components/ui/Textarea';
-import { Card, CardHeader, CardTitle, CardContent } from '~/components/ui/Card';
-import { Avatar } from '~/components/ui/Avatar';
-import { type ServiceType, ServiceTypeLabels, ServiceTypeDescriptions } from '~/types/mentor.types';
+import { useState, useEffect } from "react";
+import { useParams, useNavigate } from "react-router";
+import { Button } from "~/components/ui/Button";
+import { Input } from "~/components/ui/Input";
+import { Textarea } from "~/components/ui/Textarea";
+import { Card, CardHeader, CardTitle, CardContent } from "~/components/ui/Card";
+import { Avatar } from "~/components/ui/Avatar";
+import { db } from "~/firebase";
+import { getAuth, onAuthStateChanged } from "firebase/auth";
+import { doc, getDoc, collection, addDoc } from "firebase/firestore";
+import {
+  type Mentor,
+  type ServiceType,
+  ServiceTypeLabels,
+  ServiceTypeDescriptions,
+} from "~/types/mentor.types";
 
-// TODO: Replace with actual data from Firebase
-const MOCK_MENTOR = {
-  id: '1',
-  name: 'Ahmed Rahman',
-  title: 'Senior Software Engineer',
-  company: 'Tech Corp',
-  photo: undefined,
-  servicesOffered: ['referral-request', 'resume-review', 'mock-interview', 'career-advice']
-};
+const auth = getAuth();
 
 export default function RequestService() {
   const { mentorId } = useParams();
   const navigate = useNavigate();
 
-  // TODO: Fetch mentor from Firebase
-  const mentor = MOCK_MENTOR;
+  const [mentor, setMentor] = useState<Mentor | null>(null);
+  const [loadError, setLoadError] = useState("");
 
-  const [selectedService, setSelectedService] = useState<ServiceType | null>(null);
+  useEffect(() => {
+    return onAuthStateChanged(auth, async (user) => {
+      if (!user) {
+        navigate("/register");
+        return;
+      }
+      try {
+        const snap = await getDoc(doc(db, "mentors", mentorId!));
+        if (snap.exists()) {
+          setMentor({ ...(snap.data() as Mentor), id: snap.id });
+        } else {
+          setLoadError("Mentor not found.");
+        }
+      } catch (error) {
+        console.error("Error loading mentor:", error);
+        setLoadError("Failed to load mentor. Please try again.");
+      }
+    });
+  }, [mentorId, navigate]);
+
+  const [selectedService, setSelectedService] = useState<ServiceType | null>(
+    null,
+  );
   const [isLoading, setIsLoading] = useState(false);
 
   // Form data for each service type
   const [referralData, setReferralData] = useState({
-    targetCompany: '',
-    targetRole: '',
-    applicationDeadline: ''
+    targetCompany: "",
+    targetRole: "",
+    applicationDeadline: "",
   });
 
   const [resumeData, setResumeData] = useState({
-    resumeUrl: '',
-    targetRoles: '',
-    additionalNotes: ''
+    resumeUrl: "",
+    targetRoles: "",
+    additionalNotes: "",
   });
 
   const [mockInterviewData, setMockInterviewData] = useState({
-    interviewType: 'technical',
-    targetRole: '',
-    focusAreas: '',
-    additionalNotes: ''
+    interviewType: "technical",
+    targetRole: "",
+    focusAreas: "",
+    additionalNotes: "",
   });
 
   const [careerAdviceData, setCareerAdviceData] = useState({
-    topics: '',
-    specificQuestions: ''
+    topics: "",
+    specificQuestions: "",
   });
 
   const handleSubmit = async () => {
     if (!selectedService) {
-      alert('Please select a service type');
+      alert("Please select a service type");
       return;
     }
+
+    const requiredFields: Record<string, string[]> = {
+      "referral-request": [referralData.targetCompany, referralData.targetRole],
+      "resume-review": [resumeData.resumeUrl, resumeData.targetRoles],
+      "mock-interview": [
+        mockInterviewData.targetRole,
+        mockInterviewData.focusAreas,
+      ],
+      "career-advice": [careerAdviceData.topics],
+    };
+    if (requiredFields[selectedService].some((value) => !value.trim())) {
+      alert("Please fill in all required fields");
+      return;
+    }
+
+    if (!auth.currentUser || !mentor) return;
 
     setIsLoading(true);
     try {
       let serviceRequestData = {};
 
       switch (selectedService) {
-        case 'referral-request':
+        case "referral-request":
           serviceRequestData = {
-            type: 'referral-request',
+            type: "referral-request",
             referralDetails: {
               targetCompany: referralData.targetCompany,
               targetRole: referralData.targetRole,
-              applicationDeadline: referralData.applicationDeadline
-                ? new Date(referralData.applicationDeadline)
-                : undefined
-            }
+              // Firestore rejects undefined, so omit the key when empty.
+              // T00:00 parses as local time rather than UTC.
+              ...(referralData.applicationDeadline && {
+                applicationDeadline: new Date(
+                  `${referralData.applicationDeadline}T00:00`,
+                ),
+              }),
+            },
           };
           break;
 
-        case 'resume-review':
+        case "resume-review":
           serviceRequestData = {
-            type: 'resume-review',
+            type: "resume-review",
             resumeReviewDetails: {
               resumeUrl: resumeData.resumeUrl,
-              targetRoles: resumeData.targetRoles.split(',').map((r) => r.trim()),
-              additionalNotes: resumeData.additionalNotes
-            }
+              targetRoles: resumeData.targetRoles
+                .split(",")
+                .map((r) => r.trim()),
+              additionalNotes: resumeData.additionalNotes,
+            },
           };
           break;
 
-        case 'mock-interview':
+        case "mock-interview":
           serviceRequestData = {
-            type: 'mock-interview',
+            type: "mock-interview",
             mockInterviewDetails: {
               interviewType: mockInterviewData.interviewType,
               targetRole: mockInterviewData.targetRole,
-              focusAreas: mockInterviewData.focusAreas.split(',').map((a) => a.trim()),
-              additionalNotes: mockInterviewData.additionalNotes
-            }
+              focusAreas: mockInterviewData.focusAreas
+                .split(",")
+                .map((a) => a.trim()),
+              additionalNotes: mockInterviewData.additionalNotes,
+            },
           };
           break;
 
-        case 'career-advice':
+        case "career-advice":
           serviceRequestData = {
-            type: 'career-advice',
+            type: "career-advice",
             careerAdviceDetails: {
               topics: careerAdviceData.topics,
-              specificQuestions: careerAdviceData.specificQuestions
-            }
+              specificQuestions: careerAdviceData.specificQuestions,
+            },
           };
           break;
       }
 
-      // TODO: Create service request in Firebase
-      console.log('Creating service request:', {
+      await addDoc(collection(db, "serviceRequests"), {
         mentorId: mentor.id,
+        menteeId: auth.currentUser.uid,
         ...serviceRequestData,
-        status: 'pending'
+        status: "pending",
+        createdAt: new Date(),
+        updatedAt: new Date(),
       });
 
       // Navigate back to mentee dashboard
-      navigate('/mentee/dashboard');
+      navigate("/mentee/dashboard");
     } catch (error) {
-      console.error('Error creating service request:', error);
-      alert('Failed to submit request. Please try again.');
+      console.error("Error creating service request:", error);
+      alert("Failed to submit request. Please try again.");
     } finally {
       setIsLoading(false);
     }
   };
 
+  if (!mentor) {
+    return (
+      <p className="p-12 text-center text-slate-600 dark:text-slate-400">
+        {loadError || "Loading..."}
+      </p>
+    );
+  }
+
+  const mentorName = `${mentor.firstName} ${mentor.lastName}`;
+  // Initial consultations are booked as meetings, not service requests
+  const additionalServices = (mentor.services ?? []).filter(
+    (service) => service !== "initial-consultation",
+  );
+
   return (
     <div className="min-h-screen bg-gradient-to-br from-slate-50 to-emerald-50 dark:from-slate-900 dark:to-slate-800 py-12 px-4">
       <div className="max-w-3xl mx-auto">
         {/* Back button */}
-        <Button variant="ghost" onClick={() => navigate('/mentee/dashboard')} className="mb-4">
-          <svg className="w-5 h-5 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <Button
+          variant="ghost"
+          onClick={() => navigate("/mentee/dashboard")}
+          className="mb-4"
+        >
+          <svg
+            className="w-5 h-5 mr-2"
+            fill="none"
+            stroke="currentColor"
+            viewBox="0 0 24 24"
+          >
             <path
               strokeLinecap="round"
               strokeLinejoin="round"
@@ -146,11 +217,15 @@ export default function RequestService() {
         <Card>
           <CardHeader>
             <div className="flex items-center gap-4">
-              <Avatar size="lg" fallback={mentor.name} src={mentor.photo} />
+              <Avatar
+                size="lg"
+                fallback={mentorName}
+                src={mentor.profilePhotoUrl}
+              />
               <div>
                 <CardTitle>Request Additional Service</CardTitle>
                 <p className="text-sm text-slate-600 dark:text-slate-400 mt-1">
-                  from {mentor.name} at {mentor.company}
+                  from {mentorName} at {mentor.company}
                 </p>
               </div>
             </div>
@@ -164,17 +239,22 @@ export default function RequestService() {
                   What would you like help with?
                 </h3>
                 <div className="space-y-3">
-                  {mentor.servicesOffered.map((service) => (
+                  {additionalServices.length === 0 && (
+                    <p className="text-sm text-slate-600 dark:text-slate-400">
+                      This mentor doesn't offer additional services yet.
+                    </p>
+                  )}
+                  {additionalServices.map((service) => (
                     <button
                       key={service}
-                      onClick={() => setSelectedService(service as ServiceType)}
+                      onClick={() => setSelectedService(service)}
                       className="w-full text-left p-4 rounded-lg border-2 border-slate-200 dark:border-slate-700 hover:border-emerald-600 dark:hover:border-emerald-500 transition-all duration-200 bg-white dark:bg-slate-800"
                     >
                       <div className="font-semibold text-slate-900 dark:text-slate-100 mb-1">
-                        {ServiceTypeLabels[service as ServiceType]}
+                        {ServiceTypeLabels[service]}
                       </div>
                       <div className="text-sm text-slate-600 dark:text-slate-400">
-                        {ServiceTypeDescriptions[service as ServiceType]}
+                        {ServiceTypeDescriptions[service]}
                       </div>
                     </button>
                   ))}
@@ -204,14 +284,17 @@ export default function RequestService() {
                 </div>
 
                 {/* Referral Request Form */}
-                {selectedService === 'referral-request' && (
+                {selectedService === "referral-request" && (
                   <div className="space-y-4">
                     <Input
                       label="Target Company"
                       placeholder="e.g., Google, Microsoft, Amazon"
                       value={referralData.targetCompany}
                       onChange={(e) =>
-                        setReferralData({ ...referralData, targetCompany: e.target.value })
+                        setReferralData({
+                          ...referralData,
+                          targetCompany: e.target.value,
+                        })
                       }
                       required
                     />
@@ -220,7 +303,10 @@ export default function RequestService() {
                       placeholder="e.g., Software Engineer, Product Manager"
                       value={referralData.targetRole}
                       onChange={(e) =>
-                        setReferralData({ ...referralData, targetRole: e.target.value })
+                        setReferralData({
+                          ...referralData,
+                          targetRole: e.target.value,
+                        })
                       }
                       required
                     />
@@ -229,21 +315,25 @@ export default function RequestService() {
                       type="date"
                       value={referralData.applicationDeadline}
                       onChange={(e) =>
-                        setReferralData({ ...referralData, applicationDeadline: e.target.value })
+                        setReferralData({
+                          ...referralData,
+                          applicationDeadline: e.target.value,
+                        })
                       }
                     />
                     <div className="bg-blue-50 dark:bg-blue-950 border border-blue-200 dark:border-blue-800 rounded-lg p-4">
                       <p className="text-sm text-blue-800 dark:text-blue-200">
-                        <strong>Note:</strong> Make sure you have a strong resume ready and have
-                        researched the company and role. Your mentor will review your request and
-                        decide if they can provide a referral.
+                        <strong>Note:</strong> Make sure you have a strong
+                        resume ready and have researched the company and role.
+                        Your mentor will review your request and decide if they
+                        can provide a referral.
                       </p>
                     </div>
                   </div>
                 )}
 
                 {/* Resume Review Form */}
-                {selectedService === 'resume-review' && (
+                {selectedService === "resume-review" && (
                   <div className="space-y-4">
                     <Input
                       label="Resume URL"
@@ -251,7 +341,10 @@ export default function RequestService() {
                       placeholder="Link to your resume (Google Drive, Dropbox, etc.)"
                       value={resumeData.resumeUrl}
                       onChange={(e) =>
-                        setResumeData({ ...resumeData, resumeUrl: e.target.value })
+                        setResumeData({
+                          ...resumeData,
+                          resumeUrl: e.target.value,
+                        })
                       }
                       required
                       helperText="Make sure the link is publicly accessible"
@@ -261,7 +354,10 @@ export default function RequestService() {
                       placeholder="e.g., Software Engineer, Data Scientist (comma-separated)"
                       value={resumeData.targetRoles}
                       onChange={(e) =>
-                        setResumeData({ ...resumeData, targetRoles: e.target.value })
+                        setResumeData({
+                          ...resumeData,
+                          targetRoles: e.target.value,
+                        })
                       }
                       required
                     />
@@ -271,21 +367,29 @@ export default function RequestService() {
                       rows={4}
                       value={resumeData.additionalNotes}
                       onChange={(e) =>
-                        setResumeData({ ...resumeData, additionalNotes: e.target.value })
+                        setResumeData({
+                          ...resumeData,
+                          additionalNotes: e.target.value,
+                        })
                       }
                     />
                   </div>
                 )}
 
                 {/* Mock Interview Form */}
-                {selectedService === 'mock-interview' && (
+                {selectedService === "mock-interview" && (
                   <div className="space-y-4">
                     <div>
                       <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-2">
                         Interview Type
                       </label>
                       <div className="space-y-2">
-                        {['technical', 'behavioral', 'case-study', 'system-design'].map((type) => (
+                        {[
+                          "technical",
+                          "behavioral",
+                          "case-study",
+                          "system-design",
+                        ].map((type) => (
                           <label
                             key={type}
                             className="flex items-center gap-3 p-3 rounded-lg border border-slate-200 dark:border-slate-700 cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800"
@@ -298,13 +402,13 @@ export default function RequestService() {
                               onChange={(e) =>
                                 setMockInterviewData({
                                   ...mockInterviewData,
-                                  interviewType: e.target.value
+                                  interviewType: e.target.value,
                                 })
                               }
                               className="w-4 h-4 text-emerald-600"
                             />
                             <span className="text-slate-900 dark:text-slate-100 capitalize">
-                              {type.replace('-', ' ')}
+                              {type.replace("-", " ")}
                             </span>
                           </label>
                         ))}
@@ -316,7 +420,10 @@ export default function RequestService() {
                       placeholder="e.g., Senior Software Engineer"
                       value={mockInterviewData.targetRole}
                       onChange={(e) =>
-                        setMockInterviewData({ ...mockInterviewData, targetRole: e.target.value })
+                        setMockInterviewData({
+                          ...mockInterviewData,
+                          targetRole: e.target.value,
+                        })
                       }
                       required
                     />
@@ -326,7 +433,10 @@ export default function RequestService() {
                       placeholder="e.g., Data Structures, Algorithms, React (comma-separated)"
                       value={mockInterviewData.focusAreas}
                       onChange={(e) =>
-                        setMockInterviewData({ ...mockInterviewData, focusAreas: e.target.value })
+                        setMockInterviewData({
+                          ...mockInterviewData,
+                          focusAreas: e.target.value,
+                        })
                       }
                       required
                     />
@@ -339,7 +449,7 @@ export default function RequestService() {
                       onChange={(e) =>
                         setMockInterviewData({
                           ...mockInterviewData,
-                          additionalNotes: e.target.value
+                          additionalNotes: e.target.value,
                         })
                       }
                     />
@@ -347,7 +457,7 @@ export default function RequestService() {
                 )}
 
                 {/* Career Advice Form */}
-                {selectedService === 'career-advice' && (
+                {selectedService === "career-advice" && (
                   <div className="space-y-4">
                     <Textarea
                       label="Topics to Discuss"
@@ -355,7 +465,10 @@ export default function RequestService() {
                       rows={3}
                       value={careerAdviceData.topics}
                       onChange={(e) =>
-                        setCareerAdviceData({ ...careerAdviceData, topics: e.target.value })
+                        setCareerAdviceData({
+                          ...careerAdviceData,
+                          topics: e.target.value,
+                        })
                       }
                       required
                     />
@@ -368,7 +481,7 @@ export default function RequestService() {
                       onChange={(e) =>
                         setCareerAdviceData({
                           ...careerAdviceData,
-                          specificQuestions: e.target.value
+                          specificQuestions: e.target.value,
                         })
                       }
                     />
@@ -377,7 +490,12 @@ export default function RequestService() {
 
                 {/* Submit Button */}
                 <div className="pt-4 border-t border-slate-200 dark:border-slate-700">
-                  <Button onClick={handleSubmit} isLoading={isLoading} className="w-full" size="lg">
+                  <Button
+                    onClick={handleSubmit}
+                    isLoading={isLoading}
+                    className="w-full"
+                    size="lg"
+                  >
                     Submit Request
                   </Button>
                   <p className="text-xs text-center text-slate-500 dark:text-slate-400 mt-3">

@@ -1,4 +1,4 @@
-import { type ServiceType } from './mentor.types';
+import { type ServiceType } from "./mentor.types";
 
 export interface Meeting {
   id: string;
@@ -30,11 +30,11 @@ export interface Meeting {
 }
 
 export type MeetingStatus =
-  | 'pending'      // Mentee requested, awaiting mentor approval
-  | 'confirmed'    // Mentor approved, meeting scheduled
-  | 'completed'    // Meeting happened
-  | 'cancelled'    // Either party cancelled
-  | 'no-show';     // Scheduled but didn't happen
+  | "pending" // Mentee requested, awaiting mentor approval
+  | "confirmed" // Mentor approved, meeting scheduled
+  | "completed" // Meeting happened
+  | "cancelled" // Either party cancelled
+  | "no-show"; // Scheduled but didn't happen
 
 export interface ServiceRequest {
   id: string;
@@ -42,7 +42,12 @@ export interface ServiceRequest {
   menteeId: string;
   type: ServiceType;
   status: ServiceRequestStatus;
-  careerAdviceDetails?: string;
+
+  // For career advice
+  careerAdviceDetails?: {
+    topics: string;
+    specificQuestions: string;
+  };
 
   // For referral requests
   referralDetails?: {
@@ -55,6 +60,7 @@ export interface ServiceRequest {
   resumeReviewDetails?: {
     resumeUrl: string;
     targetRoles: string[];
+    additionalNotes?: string;
     feedback?: string; // Mentor's feedback
   };
 
@@ -63,6 +69,7 @@ export interface ServiceRequest {
     interviewType: string; // e.g., "Technical", "Behavioral", "Case Study"
     targetRole: string;
     focusAreas: string[];
+    additionalNotes?: string;
     feedback?: string; // Mentor's feedback
   };
 
@@ -72,24 +79,25 @@ export interface ServiceRequest {
 }
 
 export type ServiceRequestStatus =
-  | 'pending'      // Awaiting mentor review
-  | 'approved'     // Mentor approved
-  | 'in-progress'  // Mentor is working on it
-  | 'completed'    // Service delivered
-  | 'declined';    // Mentor declined
+  | "pending" // Awaiting mentor review
+  | "approved" // Mentor approved
+  | "in-progress" // Mentor is working on it
+  | "completed" // Service delivered
+  | "declined"; // Mentor declined
 
 export const MeetingStatusLabels: Record<MeetingStatus, string> = {
-  'pending': 'Pending Approval',
-  'confirmed': 'Confirmed',
-  'completed': 'Completed',
-  'cancelled': 'Cancelled',
-  'no-show': 'No Show'
+  pending: "Pending Approval",
+  confirmed: "Confirmed",
+  completed: "Completed",
+  cancelled: "Cancelled",
+  "no-show": "No Show",
 };
 
-export const ServiceRequestStatusLabels: Record<ServiceRequestStatus, string> = {
-  'pending': 'Pending',
-  'approved': 'Approved',
-  'in-progress': 'In Progress',
-  'completed': 'Completed',
-  'declined': 'Declined'
-};
+export const ServiceRequestStatusLabels: Record<ServiceRequestStatus, string> =
+  {
+    pending: "Pending",
+    approved: "Approved",
+    "in-progress": "In Progress",
+    completed: "Completed",
+    declined: "Declined",
+  };

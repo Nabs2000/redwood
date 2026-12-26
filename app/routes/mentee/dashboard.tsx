@@ -3,62 +3,26 @@ import { useState, useEffect } from "react";
 import { MdLogout } from "react-icons/md";
 import { getAuth, onAuthStateChanged, signOut } from "firebase/auth";
 import { db } from "~/firebase";
-import { collection, doc, getDoc, getDocs } from "firebase/firestore";
+import {
+  collection,
+  doc,
+  getDoc,
+  getDocs,
+  query,
+  where,
+} from "firebase/firestore";
 import { Button } from "~/components/ui/Button";
 import { Card, CardHeader, CardTitle, CardContent } from "~/components/ui/Card";
 import { Avatar } from "~/components/ui/Avatar";
 import { Badge } from "~/components/ui/Badge";
-import { type Meeting, MeetingStatusLabels } from "~/types/meeting.types";
+import {
+  type Meeting,
+  type ServiceRequest,
+  MeetingStatusLabels,
+  ServiceRequestStatusLabels,
+} from "~/types/meeting.types";
 import { type Mentor } from "~/types/mentor.types";
 import { ServiceTypeLabels } from "~/types/mentor.types";
-
-// TODO: Replace with actual data from Firebase
-const MOCK_MEETINGS: Meeting[] = [
-  {
-    id: "1",
-    mentorId: "1",
-    menteeId: "current-user",
-    type: "initial-consultation",
-    scheduledDate: new Date(2025, 10, 25),
-    scheduledTime: "14:00",
-    durationMinutes: 30,
-    status: "confirmed",
-    meetingLink: "https://meet.google.com/abc-defg-hij",
-    menteeNotes: "Looking to break into software engineering",
-    createdAt: new Date(),
-    updatedAt: new Date(),
-  },
-  {
-    id: "2",
-    mentorId: "2",
-    menteeId: "current-user",
-    type: "resume-review",
-    scheduledDate: new Date(2025, 10, 28),
-    scheduledTime: "16:00",
-    durationMinutes: 30,
-    status: "pending",
-    menteeNotes: "Need help with my resume for product manager roles",
-    createdAt: new Date(),
-    updatedAt: new Date(),
-  },
-];
-
-// Mock mentor data for display
-const MOCK_MENTOR_INFO: Record<
-  string,
-  { name: string; title: string; company: string; photo?: string }
-> = {
-  "1": {
-    name: "Ahmed Rahman",
-    title: "Senior Software Engineer",
-    company: "Tech Corp",
-  },
-  "2": {
-    name: "Fatima Hassan",
-    title: "Product Manager",
-    company: "Healthcare Solutions",
-  },
-};
 
 const auth = getAuth();
 
@@ -67,7 +31,16 @@ export default function MenteeDashboard() {
   const [lastName, setLastName] = useState("");
   const [meetings, setMeetings] = useState<Meeting[]>([]);
   const [mentorObject, setMentorObject] = useState<Record<string, Mentor>>({});
+  const [serviceRequests, setServiceRequests] = useState<ServiceRequest[]>([]);
   const navigate = useNavigate();
+
+  const loadMentor = async (mentorId: string) => {
+    const mentorDoc = await getDoc(doc(db, "mentors", mentorId));
+    if (mentorDoc.exists()) {
+      const mentorData = mentorDoc.data() as Mentor;
+      setMentorObject((prev) => ({ ...prev, [mentorId]: mentorData }));
+    }
+  };
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
@@ -76,6 +49,34 @@ export default function MenteeDashboard() {
         console.log("User is signed in with UID:", uid);
         setFirstName(user.displayName?.split(" ")[0] || "");
         setLastName(user.displayName?.split(" ")[1] || "");
+
+        try {
+          const snapshot = await getDocs(
+            query(
+              collection(db, "serviceRequests"),
+              where("menteeId", "==", uid),
+            ),
+          );
+          const requests = snapshot.docs.map((requestDoc) => {
+            const data = requestDoc.data();
+            return {
+              ...data,
+              id: requestDoc.id,
+              createdAt: data.createdAt.toDate(),
+              updatedAt: data.updatedAt.toDate(),
+            } as ServiceRequest;
+          });
+          // Sorted here so Firestore doesn't need a composite index
+          requests.sort(
+            (a, b) => b.createdAt.getTime() - a.createdAt.getTime(),
+          );
+          setServiceRequests(requests);
+          requests.forEach((request) =>
+            loadMentor(request.mentorId).catch(console.error),
+          );
+        } catch (error) {
+          console.error("Error loading service requests:", error);
+        }
 
         // Get docs from meeting collection where menteeId == uid
         try {
@@ -109,17 +110,9 @@ export default function MenteeDashboard() {
 
           // Fetch mentors data
           if (meetingsData.length === 0) return;
-          meetingsData.map(async (meeting) => {
-            const mentorDocRef = doc(db, "mentors", meeting.mentorId);
-            const mentorDoc = await getDoc(mentorDocRef);
-            if (mentorDoc.exists()) {
-              const mentorData = mentorDoc.data() as Mentor;
-              setMentorObject((prev) => ({
-                ...prev,
-                [meeting.mentorId]: mentorData,
-              }));
-            }
-          });
+          meetingsData.forEach((meeting) =>
+            loadMentor(meeting.mentorId).catch(console.error),
+          );
 
           // Render
         } catch (error) {
@@ -140,24 +133,25 @@ export default function MenteeDashboard() {
 
   const upcomingMeetings = meetings
     .filter(
-      (m) => m.status === "confirmed" && new Date(m.scheduledDate) >= new Date()
+      (m) =>
+        m.status === "confirmed" && new Date(m.scheduledDate) >= new Date(),
     )
     .sort(
       (a, b) =>
         new Date(a.scheduledDate).getTime() -
-        new Date(b.scheduledDate).getTime()
+        new Date(b.scheduledDate).getTime(),
     );
 
   const pendingMeetings = meetings.filter((m) => m.status === "pending");
 
   const pastMeetings = meetings
     .filter(
-      (m) => m.status === "completed" || new Date(m.scheduledDate) < new Date()
+      (m) => m.status === "completed" || new Date(m.scheduledDate) < new Date(),
     )
     .sort(
       (a, b) =>
         new Date(b.scheduledDate).getTime() -
-        new Date(a.scheduledDate).getTime()
+        new Date(a.scheduledDate).getTime(),
     );
 
   const handleLogout = async () => {
@@ -310,6 +304,24 @@ export default function MenteeDashboard() {
             </CardContent>
           </Card>
         </div>
+
+        {/* Service Requests */}
+        {serviceRequests.length > 0 && (
+          <details open className="mb-8">
+            <summary className="cursor-pointer text-xl font-semibold text-slate-900 dark:text-slate-100">
+              Service Requests ({serviceRequests.length})
+            </summary>
+            <div className="space-y-4 mt-4">
+              {serviceRequests.map((request) => (
+                <ServiceRequestCard
+                  key={request.id}
+                  request={request}
+                  mentor={mentorObject[request.mentorId]}
+                />
+              ))}
+            </div>
+          </details>
+        )}
 
         {/* Pending Meetings */}
         {pendingMeetings.length > 0 && mentorObject && (
@@ -549,6 +561,58 @@ function MeetingCard({
                 )}
             </div>
           </div>
+        </div>
+      </CardContent>
+    </Card>
+  );
+}
+
+const requestBadgeVariants = {
+  pending: "warning",
+  approved: "success",
+  "in-progress": "info",
+  completed: "info",
+  declined: "danger",
+} as const;
+
+function ServiceRequestCard({
+  request,
+  mentor,
+}: {
+  request: ServiceRequest;
+  mentor?: Mentor;
+}) {
+  const { referralDetails, resumeReviewDetails, mockInterviewDetails } =
+    request;
+  const summary = referralDetails
+    ? `${referralDetails.targetRole} at ${referralDetails.targetCompany}`
+    : resumeReviewDetails
+      ? resumeReviewDetails.targetRoles.join(", ")
+      : mockInterviewDetails
+        ? `${mockInterviewDetails.interviewType} interview for ${mockInterviewDetails.targetRole}`
+        : request.careerAdviceDetails?.topics;
+
+  return (
+    <Card>
+      <CardContent>
+        <div className="flex items-start justify-between gap-4">
+          <div className="min-w-0">
+            <h3 className="text-lg font-semibold text-slate-900 dark:text-slate-100">
+              {ServiceTypeLabels[request.type]}
+            </h3>
+            <p className="text-sm text-slate-600 dark:text-slate-400">
+              {mentor && `${mentor.firstName} ${mentor.lastName} · `}
+              Requested {request.createdAt.toLocaleDateString("en-US")}
+            </p>
+            {summary && (
+              <p className="text-sm text-slate-600 dark:text-slate-400 mt-2">
+                {summary}
+              </p>
+            )}
+          </div>
+          <Badge variant={requestBadgeVariants[request.status]}>
+            {ServiceRequestStatusLabels[request.status]}
+          </Badge>
         </div>
       </CardContent>
     </Card>
